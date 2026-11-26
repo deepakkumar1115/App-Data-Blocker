@@ -1,4 +1,4 @@
-# AppData Blocker — Google Play Store Listing & ASO Metadata
+# App Data Blocker — Google Play Store Listing & ASO Metadata
 
 Optimized metadata and search keyword strategy designed to rank high in searches by needy users (daily data limit savers, students, gamers, battery/privacy-conscious users).
 
@@ -6,7 +6,7 @@ Optimized metadata and search keyword strategy designed to rank high in searches
 
 ## 1. App Title (Max 30 Characters - Policy Compliant)
 ```
-AppData Blocker
+App Data Blocker
 ```
 *(Complies with Google Play Title Policy: 15 characters, no emojis, no ALL-CAPS, no prohibited buzzwords like 'Free' or '#1'.)*
 
@@ -20,7 +20,7 @@ com.appdatablocker.android
 
 ---
 
-## 2. Short Description (Max 80 Characters)
+## 3. Short Description (Max 80 Characters)
 ```
 Block app internet data, save mobile pack, stop background use without root.
 ```
@@ -28,12 +28,12 @@ Block app internet data, save mobile pack, stop background use without root.
 
 ---
 
-## 3. Full Description (Google Play Console Ready)
+## 4. Full Description (Google Play Console Ready)
 
 ```text
 Are background apps silently draining your daily 1.5 GB or 2 GB mobile data pack? Are unexpected background downloads causing high ping spikes while gaming, or distracting social media notifications interrupting your study and work?
 
-AppData Blocker is an on-device, no-root internet firewall that gives you complete control over which apps can access the internet. Stop background data hogging, save your mobile data pack till midnight, cut down distractions, and protect your privacy—all with one tap.
+App Data Blocker is an on-device, no-root internet firewall that gives you complete control over which apps can access the internet. Stop background data hogging, save your mobile data pack till midnight, cut down distractions, and protect your privacy—all with one tap.
 
 🛡️ DUAL-SHIELD FIREWALL PROTECTION
 • Installed Apps Shield: Block internet for downloaded apps, games, and streaming apps while keeping only your chosen apps online.
@@ -64,14 +64,15 @@ AppData Blocker is an on-device, no-root internet firewall that gives you comple
 • No data collection: None of your data, IP packets, or browsing habits are ever uploaded, inspected, or shared.
 
 ✨ KEY FEATURES:
-• One-Tap Firewall Toggle: Instantly start or stop data blocking.
-• Quick App Exemption: Whitelist up to 11 priority apps (e.g., UPI payment apps, important messaging) with a single tap.
+• One-Tap Firewall Toggle: Instantly start or stop app data blocking.
+• Data Allowed Apps: Keep up to 25 priority apps (e.g., WhatsApp, UPI payment apps, study apps) online with a single tap.
+• 100% Ad-Free: Zero ads, zero pop-ups, and zero tracking SDKs.
 • Live Network Speedometer: Monitor real-time upload and download speeds on your dashboard.
 • Lightweight & Clean: Modern Material 3 interface, battery-optimized, and free of unnecessary clutter.
 
 ---------------------------------------------------
 VPN SERVICE TRANSPARENT DISCLOSURE:
-AppData Blocker utilizes Android's native VpnService to create a local on-device network loopback interface. This enables the app to block or permit network connections on a per-app basis directly on your phone without requiring root privileges. AppData Blocker does NOT route your internet traffic through any external VPN servers and does NOT collect, decrypt, or log any personal data or browsing activity.
+App Data Blocker utilizes Android's native VpnService to create a local on-device network loopback interface. This enables the app to block or permit network connections on a per-app basis directly on your phone without requiring root privileges. App Data Blocker does NOT route your internet traffic through any external VPN servers and does NOT collect, decrypt, or log any personal data or browsing activity.
 ---------------------------------------------------
 ```
 
@@ -100,7 +101,7 @@ These are the primary search phrases and terms users search when looking for thi
 
 ### Target Audience & Need Breakdown
 
-| Target User Group | Their Urgent Problem | How AppData Blocker Solves It |
+| Target User Group | Their Urgent Problem | How App Data Blocker Solves It |
 | :--- | :--- | :--- |
 | **Daily Prepaid Users (Jio, Airtel, Vi, etc.)** | Daily 1.5GB/2GB limit gets consumed by background sync and reels before evening. | Blocks background data for all heavy apps except essentials, saving data all day. |
 | **Competitive Exam Aspirants & Students** | Social media notifications interrupt study sessions, but turning off internet disconnects online classes. | Selectively blocks Instagram/WhatsApp while keeping study websites and video lectures active. |

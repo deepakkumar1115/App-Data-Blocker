@@ -20,15 +20,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication">
 
-        <property
-            android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-            android:value="AppData Blocker Firewall Service" />
-
         <activity
             android:name=".MainActivity"
             android:enabled="true"
             android:exported="true"
-            android:label="@string/app_name"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
             android:launchMode="singleTop"
@@ -45,6 +40,9 @@
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:foregroundServiceType="specialUse"
             android:exported="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="App Data Blocker local on-device firewall VPN service" />
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>

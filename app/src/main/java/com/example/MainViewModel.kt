@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
+import android.net.VpnService
 import android.os.Build
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
@@ -24,9 +24,10 @@ import kotlinx.coroutines.launch
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val context = application.applicationContext
-    val settingsManager = SettingsManager(context)
-    private val pm = context.packageManager
+    private val appContext: Context
+        get() = getApplication<Application>().applicationContext
+
+    val settingsManager = SettingsManager(application.applicationContext)
 
     // UI States
     private val _isVpnActive = MutableStateFlow(false)
@@ -44,6 +45,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isWelcomeCardDismissed = MutableStateFlow(false)
     val isWelcomeCardDismissed: StateFlow<Boolean> = _isWelcomeCardDismissed.asStateFlow()
 
+    private val _isPrivacyNoticeAcknowledged = MutableStateFlow(false)
+    val isPrivacyNoticeAcknowledged: StateFlow<Boolean> = _isPrivacyNoticeAcknowledged.asStateFlow()
+
     private val _appsList = MutableStateFlow<List<AppInfo>>(emptyList())
     val appsList: StateFlow<List<AppInfo>> = _appsList.asStateFlow()
 
@@ -56,13 +60,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _realtimeUploadSpeed = MutableStateFlow(0L)
     val realtimeUploadSpeed: StateFlow<Long> = _realtimeUploadSpeed.asStateFlow()
 
-    // Event flow for user messages (e.g. limit reached)
-    private val _userMessage = MutableSharedFlow<String>()
+    // Event flow for user messages (e.g. limit reached or VPN inactive hint)
+    private val _userMessage = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val userMessage: SharedFlow<String> = _userMessage.asSharedFlow()
 
     private var speedMonitorJob: Job? = null
+    private var refreshAppsJob: Job? = null
 
-    // Preference change listener to keep UI in sync if changed by Service or external events
+    // Preference change listener to keep UI in sync if changed by Service or notification action
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
             SettingsManager.KEY_VPN_ACTIVE -> {
@@ -70,56 +75,177 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (_isVpnActive.value != active) {
                     _isVpnActive.value = active
                     if (active) startSpeedMonitor() else stopSpeedMonitor()
-                    refreshAppsList()
+                    recomputeAppStatuses()
                 }
             }
             SettingsManager.KEY_SYSTEM_SHIELD -> {
-                _isSystemShieldEnabled.value = settingsManager.isSystemShieldEnabled
-                refreshAppsList()
+                val enabled = settingsManager.isSystemShieldEnabled
+                if (_isSystemShieldEnabled.value != enabled) {
+                    _isSystemShieldEnabled.value = enabled
+                    recomputeAppStatuses()
+                }
             }
             SettingsManager.KEY_INSTALLED_SHIELD -> {
-                _isInstalledShieldEnabled.value = settingsManager.isInstalledShieldEnabled
-                refreshAppsList()
+                val enabled = settingsManager.isInstalledShieldEnabled
+                if (_isInstalledShieldEnabled.value != enabled) {
+                    _isInstalledShieldEnabled.value = enabled
+                    recomputeAppStatuses()
+                }
             }
             SettingsManager.KEY_EXEMPT_APPS -> {
-                _exemptPackages.value = settingsManager.exemptApps
-                refreshAppsList()
+                val updated = settingsManager.exemptApps
+                if (_exemptPackages.value != updated) {
+                    _exemptPackages.value = updated
+                    recomputeAppStatuses()
+                }
             }
         }
     }
 
     init {
-        // Load initial state
-        _isVpnActive.value = settingsManager.isVpnActive
-        _isSystemShieldEnabled.value = settingsManager.isSystemShieldEnabled
-        _isInstalledShieldEnabled.value = settingsManager.isInstalledShieldEnabled
+        syncLiveVpnState()
         _exemptPackages.value = settingsManager.exemptApps
         _isWelcomeCardDismissed.value = settingsManager.isWelcomeCardDismissed
+        _isPrivacyNoticeAcknowledged.value = settingsManager.isPrivacyNoticeAcknowledged
 
         settingsManager.registerListener(prefListener)
-
-        if (settingsManager.isVpnActive) {
-            startSpeedMonitor()
-        }
-
-        refreshAppsList()
+        refreshAppsList(showSpinner = true)
     }
 
     override fun onCleared() {
         settingsManager.unregisterListener(prefListener)
         stopSpeedMonitor()
+        refreshAppsJob?.cancel()
         super.onCleared()
     }
 
     /**
-     * Refreshes the package list, categorizes into System/User, and checks block status
+     * Reconciles UI and preferences with the actual in-process VPN service state
+     * and quietly refreshes the installed packages list when returning to the app.
      */
-    fun refreshAppsList() {
-        viewModelScope.launch(Dispatchers.IO) {
-            _isLoadingApps.value = true
+    fun syncOnResume() {
+        syncLiveVpnState()
+        refreshAppsList(showSpinner = _appsList.value.isEmpty())
+    }
+
+    private fun syncLiveVpnState() {
+        val active = settingsManager.isVpnActive && TrafficShaperVpnService.isServiceRunning
+        _isVpnActive.value = active
+        if (active) {
+            _isSystemShieldEnabled.value = settingsManager.isSystemShieldEnabled
+            _isInstalledShieldEnabled.value = settingsManager.isInstalledShieldEnabled
+            if (speedMonitorJob == null || speedMonitorJob?.isActive != true) {
+                startSpeedMonitor()
+            }
+        } else {
+            if (settingsManager.isVpnActive) {
+                settingsManager.isVpnActive = false
+            }
+            if (!_isVpnActive.value && settingsManager.isSystemShieldEnabled && !TrafficShaperVpnService.isServiceRunning) {
+                // Keep shields OFF whenever VPN was externally stopped/killed
+                _isSystemShieldEnabled.value = false
+                settingsManager.isSystemShieldEnabled = false
+            }
+            if (!_isVpnActive.value && settingsManager.isInstalledShieldEnabled && !TrafficShaperVpnService.isServiceRunning) {
+                _isInstalledShieldEnabled.value = false
+                settingsManager.isInstalledShieldEnabled = false
+            }
+            stopSpeedMonitor()
+        }
+        recomputeAppStatuses()
+    }
+
+    companion object {
+        internal fun evaluateBlocked(
+            pkgName: String,
+            isSystem: Boolean,
+            uid: Int,
+            isExempted: Boolean,
+            vpnActive: Boolean,
+            sysShield: Boolean,
+            instShield: Boolean
+        ): Boolean {
+            if (!vpnActive || isExempted) return false
+            return if (isSystem) {
+                sysShield && uid >= 10000 && !SettingsManager.isEssentialSystemPackage(pkgName)
+            } else {
+                instShield
+            }
+        }
+
+        internal fun pruneUninstalledExemptions(
+            exemptPackages: Set<String>,
+            installedPackages: Set<String>
+        ): Set<String> {
+            if (installedPackages.isEmpty()) return exemptPackages
+            return exemptPackages.filterTo(LinkedHashSet()) { it in installedPackages }
+        }
+    }
+
+    /**
+     * Recomputes exemption & blocked flags in memory instantly without rescanning PackageManager.
+     */
+    private fun recomputeAppStatuses() {
+        val currentList = _appsList.value
+        if (currentList.isEmpty()) return
+
+        val vpnActive = _isVpnActive.value
+        val exempts = _exemptPackages.value
+        val sysShield = _isSystemShieldEnabled.value
+        val instShield = _isInstalledShieldEnabled.value
+
+        _appsList.value = currentList.map { app ->
+            val isExempted = exempts.contains(app.packageName)
+            val isBlocked = evaluateBlocked(
+                pkgName = app.packageName,
+                isSystem = app.isSystem,
+                uid = app.uid,
+                isExempted = isExempted,
+                vpnActive = vpnActive,
+                sysShield = sysShield,
+                instShield = instShield
+            )
+            if (app.isExempted == isExempted && app.isBlocked == isBlocked) {
+                app
+            } else {
+                app.copy(isExempted = isExempted, isBlocked = isBlocked)
+            }
+        }
+    }
+
+    /**
+     * Refreshes the package list from PackageManager, prunes uninstalled exemptions,
+     * categorizes into System/User, and updates block status.
+     */
+    fun refreshAppsList(showSpinner: Boolean = false) {
+        refreshAppsJob?.cancel()
+        refreshAppsJob = viewModelScope.launch(Dispatchers.IO) {
+            if (showSpinner) {
+                _isLoadingApps.value = true
+            }
             try {
+                val pm = appContext.packageManager
+                val ownPackage = appContext.packageName
                 val packages = pm.getInstalledPackages(0)
-                val exempts = _exemptPackages.value
+
+                val installedPkgNames = packages.mapNotNullTo(HashSet()) { pkg ->
+                    val pkgName = pkg.packageName
+                    if (pkg.applicationInfo != null && pkgName != ownPackage) {
+                        pkgName
+                    } else {
+                        null
+                    }
+                }
+
+                // Prune uninstalled packages from Data Allowed Apps so quota stays accurate
+                val currentExempts = _exemptPackages.value
+                val prunedExempts = pruneUninstalledExemptions(currentExempts, installedPkgNames)
+                if (prunedExempts.size != currentExempts.size) {
+                    _exemptPackages.value = prunedExempts
+                    settingsManager.exemptApps = prunedExempts
+                }
+
+                val vpnActive = _isVpnActive.value
                 val sysShield = _isSystemShieldEnabled.value
                 val instShield = _isInstalledShieldEnabled.value
 
@@ -128,22 +254,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val pkgName = pkgInfo.packageName ?: return@mapNotNull null
 
                     // Skip our own app
-                    if (pkgName == context.packageName) return@mapNotNull null
+                    if (pkgName == ownPackage) return@mapNotNull null
 
                     val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                    val isExempted = exempts.contains(pkgName)
+                    val isExempted = prunedExempts.contains(pkgName)
                     val uid = appInfo.uid
 
-                    // Block evaluation:
-                    // If exempted, never blocked
-                    // Else, block based on active shields & core system bypass
-                    val isBlocked = if (isExempted) {
-                        false
-                    } else if (isSystem) {
-                        sysShield && uid >= 10000 && !SettingsManager.isEssentialSystemPackage(pkgName)
-                    } else {
-                        instShield
-                    }
+                    val isBlocked = evaluateBlocked(
+                        pkgName = pkgName,
+                        isSystem = isSystem,
+                        uid = uid,
+                        isExempted = isExempted,
+                        vpnActive = vpnActive,
+                        sysShield = sysShield,
+                        instShield = instShield
+                    )
 
                     val appName = pm.getApplicationLabel(appInfo).toString()
                     val icon = try {
@@ -174,56 +299,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Settings modifiers
     fun toggleVpnState(active: Boolean) {
-        if (active && !_isSystemShieldEnabled.value && !_isInstalledShieldEnabled.value) {
-            // Auto-enable installed shield so protection is genuinely active
-            _isInstalledShieldEnabled.value = true
-            settingsManager.isInstalledShieldEnabled = true
+        if (active) {
+            if (VpnService.prepare(appContext) != null) {
+                _userMessage.tryEmit("Please allow local VPN permission to enable blocking.")
+                return
+            }
+            if (!_isInstalledShieldEnabled.value) {
+                // Auto-enable Installed Apps shield whenever App Data Blocking is enabled
+                _isInstalledShieldEnabled.value = true
+                settingsManager.isInstalledShieldEnabled = true
+            }
+        } else {
+            // Reset both shields to OFF when App Data Blocking is disabled
+            _isInstalledShieldEnabled.value = false
+            _isSystemShieldEnabled.value = false
+            settingsManager.isInstalledShieldEnabled = false
+            settingsManager.isSystemShieldEnabled = false
         }
 
         _isVpnActive.value = active
         settingsManager.isVpnActive = active
 
-        val intent = Intent(context, TrafficShaperVpnService::class.java).apply {
+        val intent = Intent(appContext, TrafficShaperVpnService::class.java).apply {
             action = if (active) TrafficShaperVpnService.ACTION_START else TrafficShaperVpnService.ACTION_STOP
         }
 
         try {
             if (active) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
+                    appContext.startForegroundService(intent)
                 } else {
-                    context.startService(intent)
+                    appContext.startService(intent)
                 }
                 startSpeedMonitor()
             } else {
-                context.startService(intent)
+                if (TrafficShaperVpnService.isServiceRunning) {
+                    appContext.startService(intent)
+                }
                 stopSpeedMonitor()
             }
         } catch (e: Exception) {
             Log.e("MainViewModel", "Failed to transition VPN state", e)
             // Roll back state if start failed
             _isVpnActive.value = false
+            _isInstalledShieldEnabled.value = false
+            _isSystemShieldEnabled.value = false
             settingsManager.isVpnActive = false
+            settingsManager.isInstalledShieldEnabled = false
+            settingsManager.isSystemShieldEnabled = false
             stopSpeedMonitor()
+            _userMessage.tryEmit("Could not start local VPN service. Please try again.")
         }
 
-        refreshAppsList()
+        recomputeAppStatuses()
     }
 
     fun toggleSystemShield() {
         val newVal = !_isSystemShieldEnabled.value
         _isSystemShieldEnabled.value = newVal
         settingsManager.isSystemShieldEnabled = newVal
+        if (newVal && !_isVpnActive.value) {
+            _userMessage.tryEmit("Tap 'Enable App Data Blocking' above to activate blocking.")
+        }
         triggerVpnRefresh()
-        refreshAppsList()
+        recomputeAppStatuses()
     }
 
     fun toggleInstalledShield() {
         val newVal = !_isInstalledShieldEnabled.value
         _isInstalledShieldEnabled.value = newVal
         settingsManager.isInstalledShieldEnabled = newVal
+        if (newVal && !_isVpnActive.value) {
+            _userMessage.tryEmit("Tap 'Enable App Data Blocking' above to activate blocking.")
+        }
         triggerVpnRefresh()
-        refreshAppsList()
+        recomputeAppStatuses()
     }
 
     fun toggleAppExemption(packageName: String) {
@@ -233,9 +383,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settingsManager.removeExemptApp(packageName)
         } else {
             if (current.size >= SettingsManager.MAX_EXEMPT_APPS) {
-                viewModelScope.launch {
-                    _userMessage.emit("Exemption limit reached (11 apps). Remove an existing app first.")
-                }
+                _userMessage.tryEmit("Data Allowed Apps limit reached (${SettingsManager.MAX_EXEMPT_APPS} apps). Remove an existing app first.")
                 return
             }
             current.add(packageName)
@@ -243,7 +391,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _exemptPackages.value = current
         triggerVpnRefresh()
-        refreshAppsList()
+        recomputeAppStatuses()
     }
 
     fun dismissWelcomeCard() {
@@ -256,17 +404,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settingsManager.isWelcomeCardDismissed = false
     }
 
+    fun acknowledgePrivacyNotice() {
+        _isPrivacyNoticeAcknowledged.value = true
+        settingsManager.isPrivacyNoticeAcknowledged = true
+    }
+
     private fun triggerVpnRefresh() {
-        if (_isVpnActive.value) {
-            val intent = Intent(context, TrafficShaperVpnService::class.java).apply {
+        if (_isVpnActive.value && TrafficShaperVpnService.isServiceRunning) {
+            val intent = Intent(appContext, TrafficShaperVpnService::class.java).apply {
                 action = TrafficShaperVpnService.ACTION_REFRESH
             }
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    context.startForegroundService(intent)
-                } else {
-                    context.startService(intent)
-                }
+                appContext.startService(intent)
             } catch (e: Exception) {
                 Log.e("MainViewModel", "Failed to refresh VPN service", e)
             }

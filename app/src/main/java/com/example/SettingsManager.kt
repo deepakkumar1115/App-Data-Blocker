@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 
 class SettingsManager(context: Context) {
     val prefs: SharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -13,7 +14,8 @@ class SettingsManager(context: Context) {
         const val KEY_INSTALLED_SHIELD = "installed_shield_enabled"
         const val KEY_EXEMPT_APPS = "exempt_apps"
         const val KEY_WELCOME_CARD_DISMISSED = "welcome_card_dismissed"
-        const val MAX_EXEMPT_APPS = 11
+        const val KEY_PRIVACY_NOTICE_ACK = "privacy_notice_acknowledged"
+        const val MAX_EXEMPT_APPS = 25
 
         private val ESSENTIAL_PREFIXES = listOf(
             "android",
@@ -36,23 +38,27 @@ class SettingsManager(context: Context) {
 
     var isVpnActive: Boolean
         get() = prefs.getBoolean(KEY_VPN_ACTIVE, false)
-        set(value) = prefs.edit().putBoolean(KEY_VPN_ACTIVE, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_VPN_ACTIVE, value) }
 
     var isSystemShieldEnabled: Boolean
         get() = prefs.getBoolean(KEY_SYSTEM_SHIELD, false)
-        set(value) = prefs.edit().putBoolean(KEY_SYSTEM_SHIELD, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_SYSTEM_SHIELD, value) }
 
     var isInstalledShieldEnabled: Boolean
         get() = prefs.getBoolean(KEY_INSTALLED_SHIELD, false)
-        set(value) = prefs.edit().putBoolean(KEY_INSTALLED_SHIELD, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_INSTALLED_SHIELD, value) }
 
     var isWelcomeCardDismissed: Boolean
         get() = prefs.getBoolean(KEY_WELCOME_CARD_DISMISSED, false)
-        set(value) = prefs.edit().putBoolean(KEY_WELCOME_CARD_DISMISSED, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_WELCOME_CARD_DISMISSED, value) }
+
+    var isPrivacyNoticeAcknowledged: Boolean
+        get() = prefs.getBoolean(KEY_PRIVACY_NOTICE_ACK, false)
+        set(value) = prefs.edit { putBoolean(KEY_PRIVACY_NOTICE_ACK, value) }
 
     var exemptApps: Set<String>
         get() = prefs.getStringSet(KEY_EXEMPT_APPS, emptySet())?.toSet() ?: emptySet()
-        set(value) = prefs.edit().putStringSet(KEY_EXEMPT_APPS, HashSet(value)).apply()
+        set(value) = prefs.edit { putStringSet(KEY_EXEMPT_APPS, HashSet(value)) }
 
     fun addExemptApp(packageName: String): Boolean {
         val current = exemptApps.toMutableSet()

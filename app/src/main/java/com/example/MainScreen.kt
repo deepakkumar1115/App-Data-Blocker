@@ -9,6 +9,12 @@ import android.net.VpnService
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.Locale
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.animation.expandVertically
@@ -56,35 +62,53 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.drawBehind
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.theme.AmberWarn
+import com.example.ui.theme.BodyFontFamily
+import com.example.ui.theme.CoralAlert
+import com.example.ui.theme.DisplayFontFamily
+import com.example.ui.theme.ElectricCyan
+import com.example.ui.theme.ElectricCyanSoft
+import com.example.ui.theme.EmeraldSafe
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.SapphireContainer
+import com.example.ui.theme.SlateTextDisabled
+import com.example.ui.theme.SlateTextPrimary
+import com.example.ui.theme.SlateTextSecondary
 import androidx.compose.material.icons.automirrored.filled.*
 
-// Premium Immersive UI Color Palette
-val CyberDarkBg = Color(0xFF0F1113) // Immersive background
-val CyberCardBg = Color(0xFF1D2024) // Immersive card background
-val CyberCyan = Color(0xFFD0E4FF) // Immersive soft blue accent
-val CyberGreen = Color(0xFF40FF00) // Immersive green
-val CyberRed = Color(0xFFFF3D00)
-val CyberOrange = Color(0xFFFF9100)
-val CyberTextSecondary = Color(0xFF909094) // Immersive secondary text
-val CyberTextDisabled = Color(0xFF45494E) // Immersive disabled text
-val ImmersiveBorder = Color(0xFF2D3135) // Immersive borders
-val ImmersiveActiveBlue = Color(0xFF004A77) // Immersive active button/accent background
+// Obsidian Security UI Color Palette
+val CyberDarkBg = ObsidianBg
+val CyberCardBg = ObsidianSurface
+val CyberCyan = ElectricCyan
+val CyberGreen = EmeraldSafe
+val CyberRed = CoralAlert
+val CyberOrange = AmberWarn
+val CyberTextSecondary = SlateTextSecondary
+val CyberTextDisabled = SlateTextDisabled
+val ImmersiveBorder = ObsidianBorder
+val ImmersiveActiveBlue = SapphireContainer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(viewModel: MainViewModel = viewModel()) {
     val context = LocalContext.current
-    val isVpnActive by viewModel.isVpnActive.collectAsState()
-    val isSystemShieldEnabled by viewModel.isSystemShieldEnabled.collectAsState()
-    val isInstalledShieldEnabled by viewModel.isInstalledShieldEnabled.collectAsState()
-    val exemptPackages by viewModel.exemptPackages.collectAsState()
-    val appsList by viewModel.appsList.collectAsState()
-    val isLoadingApps by viewModel.isLoadingApps.collectAsState()
+    val isVpnActive by viewModel.isVpnActive.collectAsStateWithLifecycle()
+    val isSystemShieldEnabled by viewModel.isSystemShieldEnabled.collectAsStateWithLifecycle()
+    val isInstalledShieldEnabled by viewModel.isInstalledShieldEnabled.collectAsStateWithLifecycle()
+    val exemptPackages by viewModel.exemptPackages.collectAsStateWithLifecycle()
+    val appsList by viewModel.appsList.collectAsStateWithLifecycle()
+    val isLoadingApps by viewModel.isLoadingApps.collectAsStateWithLifecycle()
 
-    val realtimeDownloadSpeed by viewModel.realtimeDownloadSpeed.collectAsState()
-    val realtimeUploadSpeed by viewModel.realtimeUploadSpeed.collectAsState()
+    val realtimeDownloadSpeed by viewModel.realtimeDownloadSpeed.collectAsStateWithLifecycle()
+    val realtimeUploadSpeed by viewModel.realtimeUploadSpeed.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableStateOf(0) } // 0 = User Apps, 1 = System Apps
@@ -92,8 +116,26 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
     var showAboutDeveloperDialog by remember { mutableStateOf(false) }
     var showHowToUseDialog by remember { mutableStateOf(false) }
     var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
-    val isWelcomeCardDismissed by viewModel.isWelcomeCardDismissed.collectAsState()
+    val isWelcomeCardDismissed by viewModel.isWelcomeCardDismissed.collectAsStateWithLifecycle()
+    val isPrivacyNoticeAcknowledged by viewModel.isPrivacyNoticeAcknowledged.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val installedAppsCount = remember(appsList) { appsList.count { !it.isSystem } }
+    val systemAppsCount = remember(appsList) { appsList.count { it.isSystem } }
+    val filteredApps = remember(appsList, selectedTab, searchQuery) {
+        appsList.filter { app ->
+            val matchesTab = if (selectedTab == 0) !app.isSystem else app.isSystem
+            val matchesSearch = searchQuery.isBlank() ||
+                app.appName.contains(searchQuery, ignoreCase = true) ||
+                app.packageName.contains(searchQuery, ignoreCase = true)
+            matchesTab && matchesSearch
+        }
+    }
+
+    // Sync live VPN state & installed apps list whenever returning to the app
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.syncOnResume()
+    }
 
     // Collect user messages from ViewModel (such as exemption limit reached)
     LaunchedEffect(Unit) {
@@ -108,8 +150,8 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
         onResult = { /* User granted or denied notification permission */ }
     )
 
-    LaunchedEffect(Unit) {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+    LaunchedEffect(isPrivacyNoticeAcknowledged) {
+        if (isPrivacyNoticeAcknowledged && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             val hasPermission = androidx.core.content.ContextCompat.checkSelfPermission(
                 context,
                 android.Manifest.permission.POST_NOTIFICATIONS
@@ -135,18 +177,16 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
             try {
                 val vpnIntent = VpnService.prepare(context)
                 if (vpnIntent != null) {
-                    try {
-                        vpnPrepareLauncher.launch(vpnIntent)
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                        viewModel.toggleVpnState(true)
-                    }
+                    vpnPrepareLauncher.launch(vpnIntent)
                 } else {
                     viewModel.toggleVpnState(true)
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
-                viewModel.toggleVpnState(true)
+                Toast.makeText(
+                    context,
+                    "Unable to request local VPN permission on this device.",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         } else {
             viewModel.toggleVpnState(false)
@@ -157,90 +197,91 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
         modifier = Modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.Security,
-                            contentDescription = "Shield Logo",
-                            tint = CyberCyan,
-                            modifier = Modifier.size(28.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "APPDATA BLOCKER",
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color.White
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { showHowToUseDialog = true },
-                        modifier = Modifier.testTag("top_bar_help_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-                            contentDescription = "How to Use Guide",
-                            tint = CyberCyan,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { showPrivacyPolicyDialog = true },
-                        modifier = Modifier.testTag("top_bar_privacy_policy_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Policy,
-                            contentDescription = "Privacy Policy",
-                            tint = CyberCyan,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { showAboutDeveloperDialog = true },
-                        modifier = Modifier.testTag("top_bar_about_dev_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AccountCircle,
-                            contentDescription = "About Developer & Support",
-                            tint = CyberCyan,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 16.dp)
-                    ) {
-                        Text(
-                            text = if (isVpnActive) "PROTECTED" else "UNPROTECTED",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = if (isVpnActive) CyberGreen else CyberRed,
-                            modifier = Modifier.padding(end = 8.dp)
-                        )
+            Column(modifier = Modifier.background(CyberDarkBg)) {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                if (isVpnActive) CyberGreen.copy(alpha = 0.22f) else SapphireContainer,
+                                                if (isVpnActive) CyberCyan.copy(alpha = 0.16f) else ObsidianSurfaceElevated
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isVpnActive) CyberGreen.copy(alpha = 0.45f) else CyberCyan.copy(alpha = 0.35f),
+                                        RoundedCornerShape(10.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Security,
+                                    contentDescription = "App Data Blocker Logo",
+                                    tint = if (isVpnActive) CyberGreen else CyberCyan,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "App Data Blocker",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = DisplayFontFamily,
+                                letterSpacing = (-0.2).sp,
+                                color = SlateTextPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = { showPrivacyPolicyDialog = true },
+                            modifier = Modifier.testTag("top_bar_privacy_policy_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Policy,
+                                contentDescription = "Privacy Policy",
+                                tint = CyberTextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                         Switch(
                             checked = isVpnActive,
                             onCheckedChange = { handleVpnToggle(it) },
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = CyberGreen,
-                                checkedTrackColor = CyberGreen.copy(alpha = 0.3f),
-                                uncheckedThumbColor = CyberRed,
-                                uncheckedTrackColor = CyberRed.copy(alpha = 0.2f)
+                                checkedThumbColor = ObsidianBg,
+                                checkedTrackColor = CyberGreen,
+                                checkedBorderColor = CyberGreen,
+                                uncheckedThumbColor = SlateTextSecondary,
+                                uncheckedTrackColor = ObsidianSurfaceElevated,
+                                uncheckedBorderColor = ImmersiveBorder
                             ),
-                            modifier = Modifier.testTag("global_vpn_switch")
+                            modifier = Modifier
+                                .padding(end = 12.dp)
+                                .testTag("global_vpn_switch")
                         )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = CyberDarkBg,
-                    titleContentColor = Color.White
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = CyberDarkBg,
+                        titleContentColor = SlateTextPrimary
+                    )
                 )
-            )
+                HorizontalDivider(
+                    thickness = 0.75.dp,
+                    color = ImmersiveBorder.copy(alpha = 0.7f)
+                )
+            }
         },
         containerColor = CyberDarkBg
     ) { innerPadding ->
@@ -248,36 +289,42 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(CyberDarkBg)
+                .background(CyberDarkBg),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (isVpnActive) {
+            AnimatedVisibility(
+                visible = isVpnActive,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
                 Surface(
-                    color = Color(0xFF0F172A),
+                    color = ObsidianSurface,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(0.5.dp, CyberGreen.copy(alpha = 0.3f))
+                        .border(0.5.dp, CyberGreen.copy(alpha = 0.28f))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(7.dp)
                                     .clip(CircleShape)
                                     .background(CyberGreen)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "LIVE DATA SPEED",
+                                text = "LIVE TRAFFIC",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = Color.White
+                                fontFamily = MonoFontFamily,
+                                letterSpacing = 0.8.sp,
+                                color = SlateTextPrimary
                             )
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -285,29 +332,29 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
                                 imageVector = Icons.Filled.ArrowDownward,
                                 contentDescription = "Download",
                                 tint = CyberGreen,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(2.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = formatTrafficSpeed(realtimeDownloadSpeed),
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = MonoFontFamily,
                                 color = CyberGreen
                             )
-                            Spacer(modifier = Modifier.width(10.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Icon(
                                 imageVector = Icons.Filled.ArrowUpward,
                                 contentDescription = "Upload",
                                 tint = CyberCyan,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(13.dp)
                             )
-                            Spacer(modifier = Modifier.width(2.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = formatTrafficSpeed(realtimeUploadSpeed),
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = MonoFontFamily,
                                 color = CyberCyan
                             )
                         }
@@ -317,20 +364,22 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
 
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
                     .weight(1f)
                     .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                contentPadding = PaddingValues(top = 14.dp, bottom = 28.dp)
             ) {
-                // VPN Status Card
+                // Hero Firewall Status Card
                 item {
-                    Spacer(modifier = Modifier.height(8.dp))
                     ProtectionDashboardCard(
                         isVpnActive = isVpnActive,
                         isSystemShieldEnabled = isSystemShieldEnabled,
                         isInstalledShieldEnabled = isInstalledShieldEnabled,
                         realtimeDlSpeed = realtimeDownloadSpeed,
-                        realtimeUlSpeed = realtimeUploadSpeed
+                        realtimeUlSpeed = realtimeUploadSpeed,
+                        onToggleVpn = { handleVpnToggle(it) }
                     )
                 }
 
@@ -351,15 +400,17 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
                 // Dual Shields Firewall Control
                 item {
                     DualShieldsSection(
+                        isVpnActive = isVpnActive,
                         isSystemShieldEnabled = isSystemShieldEnabled,
                         isInstalledShieldEnabled = isInstalledShieldEnabled,
-                        exemptCount = exemptPackages.size,
+                        installedAppsCount = installedAppsCount,
+                        systemAppsCount = systemAppsCount,
                         onToggleSystemShield = { viewModel.toggleSystemShield() },
                         onToggleInstalledShield = { viewModel.toggleInstalledShield() }
                     )
                 }
 
-                // Whitelisted Apps Overview & Explanatory Tag
+                // Whitelisted Apps Overview
                 item {
                     AppWhitelistCounterCard(
                         exemptCount = exemptPackages.size,
@@ -383,70 +434,111 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
 
                 // Apps List Tabs & Search Bar
                 item {
-                    Text(
-                        text = "APPLICATION RULES",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.5.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = CyberCyan,
-                        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp)
-                    )
-                    
-                    SearchBarField(
-                        query = searchQuery,
-                        onQueryChange = { searchQuery = it }
-                    )
-                    
-                    Spacer(modifier = Modifier.height(8.dp))
-                    
-                    AppTypeTabs(
-                        selectedTab = selectedTab,
-                        onTabSelected = { selectedTab = it },
-                        userAppsCount = appsList.count { !it.isSystem },
-                        systemAppsCount = appsList.count { it.isSystem }
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(14.dp)
+                                        .clip(CircleShape)
+                                        .background(CyberCyan)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "APPLICATION RULES",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.2.sp,
+                                    fontFamily = MonoFontFamily,
+                                    color = SlateTextPrimary
+                                )
+                            }
+                            Text(
+                                text = "${appsList.size} APPS",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = MonoFontFamily,
+                                color = CyberTextSecondary
+                            )
+                        }
+
+                        SearchBarField(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it }
+                        )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        AppTypeTabs(
+                            selectedTab = selectedTab,
+                            onTabSelected = { selectedTab = it },
+                            userAppsCount = installedAppsCount,
+                            systemAppsCount = systemAppsCount
+                        )
+                    }
                 }
 
                 // List of filtered apps
-                val filteredApps = appsList.filter { app ->
-                    val matchesTab = if (selectedTab == 0) !app.isSystem else app.isSystem
-                    val matchesSearch = app.appName.contains(searchQuery, ignoreCase = true) ||
-                            app.packageName.contains(searchQuery, ignoreCase = true)
-                    matchesTab && matchesSearch
-                }
 
                 if (isLoadingApps) {
                     item {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(32.dp),
+                                .padding(36.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(color = CyberCyan)
+                            CircularProgressIndicator(
+                                color = CyberCyan,
+                                strokeWidth = 2.5.dp
+                            )
                         }
                     }
                 } else if (filteredApps.isEmpty()) {
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(32.dp),
-                            contentAlignment = Alignment.Center
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = CyberCardBg),
+                            border = BorderStroke(1.dp, ImmersiveBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(32.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                                 Icon(
                                     imageVector = Icons.Filled.SearchOff,
                                     contentDescription = "No results",
                                     tint = CyberTextSecondary,
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(40.dp)
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = "No applications found",
+                                    text = "No matching applications",
+                                    color = SlateTextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = DisplayFontFamily
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Try a different app name or package ID",
                                     color = CyberTextSecondary,
-                                    fontSize = 14.sp
+                                    fontSize = 12.sp,
+                                    fontFamily = BodyFontFamily
                                 )
                             }
                         }
@@ -459,11 +551,6 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
                             onExemptToggled = { viewModel.toggleAppExemption(appInfo.packageName) }
                         )
                     }
-                }
-
-                // Bottom padding inside list
-                item {
-                    Spacer(modifier = Modifier.height(24.dp))
                 }
             }
         }
@@ -492,12 +579,17 @@ fun MainScreen(viewModel: MainViewModel = viewModel()) {
         isOpen = showPrivacyPolicyDialog,
         onDismiss = { showPrivacyPolicyDialog = false }
     )
+
+    LocalPrivacyNoticeDialog(
+        isOpen = !isPrivacyNoticeAcknowledged,
+        onContinue = { viewModel.acknowledgePrivacyNotice() }
+    )
 }
 
 fun formatTrafficSpeed(bytesPerSec: Long): String {
     return when {
-        bytesPerSec >= 1024 * 1024 -> String.format("%.1f MB/s", bytesPerSec / (1024.0 * 1024.0))
-        bytesPerSec >= 1024 -> String.format("%.0f KB/s", bytesPerSec / 1024.0)
+        bytesPerSec >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB/s", bytesPerSec / (1024.0 * 1024.0))
+        bytesPerSec >= 1024 -> String.format(Locale.US, "%.0f KB/s", bytesPerSec / 1024.0)
         else -> "$bytesPerSec B/s"
     }
 }
@@ -508,134 +600,262 @@ fun ProtectionDashboardCard(
     isSystemShieldEnabled: Boolean,
     isInstalledShieldEnabled: Boolean,
     realtimeDlSpeed: Long,
-    realtimeUlSpeed: Long
+    realtimeUlSpeed: Long,
+    onToggleVpn: (Boolean) -> Unit
 ) {
     val neitherShieldActive = isVpnActive && !isSystemShieldEnabled && !isInstalledShieldEnabled
+    val targetAccent = when {
+        neitherShieldActive -> CyberOrange
+        isVpnActive -> CyberGreen
+        else -> CyberRed
+    }
+    val accentColor by animateColorAsState(targetValue = targetAccent, label = "heroAccent")
+
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = CyberCardBg),
         modifier = Modifier
             .fillMaxWidth()
             .border(
-                1.dp,
-                if (neitherShieldActive) CyberOrange.copy(alpha = 0.5f)
-                else if (isVpnActive) CyberCyan.copy(alpha = 0.3f)
-                else ImmersiveBorder,
-                RoundedCornerShape(16.dp)
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(
+                        accentColor.copy(alpha = 0.45f),
+                        ImmersiveBorder
+                    )
+                ),
+                shape = RoundedCornerShape(24.dp)
             )
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (neitherShieldActive) CyberOrange.copy(alpha = 0.15f)
-                        else if (isVpnActive) CyberGreen.copy(alpha = 0.15f)
-                        else CyberRed.copy(alpha = 0.15f)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (neitherShieldActive) Icons.Filled.WarningAmber else if (isVpnActive) Icons.Filled.Shield else Icons.Filled.ShieldMoon,
-                    contentDescription = "Protection Status",
-                    tint = if (neitherShieldActive) CyberOrange else if (isVpnActive) CyberGreen else CyberRed,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = if (neitherShieldActive) "FIREWALL ACTIVE (NO SHIELDS)" else if (isVpnActive) "FIREWALL ACTIVE" else "FIREWALL DISABLED",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                color = if (neitherShieldActive) CyberOrange else if (isVpnActive) CyberGreen else CyberRed,
-                letterSpacing = 1.sp
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = if (neitherShieldActive) "No apps are currently blocked. Turn on System or Installed Shield below."
-                       else if (isVpnActive) "All unauthorized background traffic is blocked"
-                       else "Turn on VPN protection to enforce rules",
-                fontSize = 11.sp,
-                color = if (neitherShieldActive) CyberOrange else CyberTextSecondary,
-                textAlign = TextAlign.Center
-            )
-
-            if (isVpnActive) {
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = ImmersiveBorder)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.ArrowDownward,
-                                contentDescription = "Download Traffic",
-                                tint = CyberGreen,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "DOWNLOAD",
-                                fontSize = 9.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = CyberTextSecondary
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = formatTrafficSpeed(realtimeDlSpeed),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = CyberGreen
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accentColor.copy(alpha = 0.16f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width / 2f, size.height * 0.28f),
+                            radius = size.width * 0.72f
                         )
-                    }
-
+                    )
+                }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Status Pill Badge
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.12f))
+                        .border(1.dp, accentColor.copy(alpha = 0.35f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
                     Box(
                         modifier = Modifier
-                            .width(1.dp)
-                            .height(28.dp)
-                            .background(ImmersiveBorder)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            neitherShieldActive -> "BLOCKING ON • NO SHIELDS"
+                            isVpnActive -> "INTERNET BLOCKING IS ON"
+                            else -> "INTERNET BLOCKING IS OFF"
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = MonoFontFamily,
+                        letterSpacing = 0.8.sp,
+                        color = accentColor
+                    )
+                }
 
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.ArrowUpward,
-                                contentDescription = "Upload Traffic",
-                                tint = CyberCyan,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "UPLOAD",
-                                fontSize = 9.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = CyberTextSecondary
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = formatTrafficSpeed(realtimeUlSpeed),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            color = CyberCyan
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Concentric Glowing Shield Emblem
+                Box(
+                    modifier = Modifier
+                        .size(80.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.08f))
+                        .border(1.dp, accentColor.copy(alpha = 0.25f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                neitherShieldActive -> Icons.Filled.WarningAmber
+                                isVpnActive -> Icons.Filled.Shield
+                                else -> Icons.Filled.ShieldMoon
+                            },
+                            contentDescription = "Protection Status",
+                            tint = accentColor,
+                            modifier = Modifier.size(32.dp)
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = when {
+                        neitherShieldActive -> "No Shields Active"
+                        isVpnActive -> "Protection Active"
+                        else -> "Firewall Disabled"
+                    },
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = DisplayFontFamily,
+                    color = SlateTextPrimary,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = when {
+                        neitherShieldActive -> "Turn on Installed Apps or System Apps below to start blocking."
+                        isVpnActive -> "Blocked apps cannot use Wi-Fi or mobile data in the background."
+                        else -> "Tap below to block background app data locally on your phone."
+                    },
+                    fontSize = 12.sp,
+                    fontFamily = BodyFontFamily,
+                    color = if (neitherShieldActive) CyberOrange else CyberTextSecondary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                // Direct One-Tap Action Button
+                Button(
+                    onClick = { onToggleVpn(!isVpnActive) },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (isVpnActive) ObsidianSurfaceElevated else CyberCyan,
+                        contentColor = if (isVpnActive) SlateTextPrimary else ObsidianBg
+                    ),
+                    border = if (isVpnActive) BorderStroke(1.dp, ImmersiveBorder) else null,
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("hero_vpn_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = if (isVpnActive) Icons.Filled.PowerSettingsNew else Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = if (isVpnActive) CyberRed else ObsidianBg,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (isVpnActive) "Disable App Data Blocking" else "Enable App Data Blocking",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = DisplayFontFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (isVpnActive) {
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ObsidianBg.copy(alpha = 0.7f),
+                        border = BorderStroke(1.dp, ImmersiveBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp, horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ArrowDownward,
+                                        contentDescription = "Download Traffic",
+                                        tint = CyberGreen,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "DOWNLOAD",
+                                        fontSize = 10.sp,
+                                        fontFamily = MonoFontFamily,
+                                        color = CyberTextSecondary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = formatTrafficSpeed(realtimeDlSpeed),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = MonoFontFamily,
+                                    color = CyberGreen
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(30.dp)
+                                    .background(ImmersiveBorder)
+                            )
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ArrowUpward,
+                                        contentDescription = "Upload Traffic",
+                                        tint = CyberCyan,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "UPLOAD",
+                                        fontSize = 10.sp,
+                                        fontFamily = MonoFontFamily,
+                                        color = CyberTextSecondary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = formatTrafficSpeed(realtimeUlSpeed),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = MonoFontFamily,
+                                    color = CyberCyan
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -645,51 +865,91 @@ fun ProtectionDashboardCard(
 
 @Composable
 fun DualShieldsSection(
+    isVpnActive: Boolean,
     isSystemShieldEnabled: Boolean,
     isInstalledShieldEnabled: Boolean,
-    exemptCount: Int,
+    installedAppsCount: Int,
+    systemAppsCount: Int,
     onToggleSystemShield: () -> Unit,
     onToggleInstalledShield: () -> Unit
 ) {
+    val activeShieldCount = (if (isSystemShieldEnabled) 1 else 0) + (if (isInstalledShieldEnabled) 1 else 0)
+
     Column(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = "DUAL-SHIELD FIREWALL",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.5.sp,
-            fontFamily = FontFamily.Monospace,
-            color = CyberCyan,
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .clip(CircleShape)
+                        .background(CyberCyan)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "DUAL-SHIELD FIREWALL",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp,
+                    fontFamily = MonoFontFamily,
+                    color = SlateTextPrimary
+                )
+            }
+            Text(
+                text = when {
+                    activeShieldCount > 0 && isVpnActive -> "$activeShieldCount/2 BLOCKING"
+                    activeShieldCount > 0 -> "$activeShieldCount/2 ARMED"
+                    else -> "OPEN"
+                },
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = MonoFontFamily,
+                color = when {
+                    activeShieldCount > 0 && isVpnActive -> CyberGreen
+                    activeShieldCount > 0 -> CyberOrange
+                    else -> CyberTextSecondary
+                }
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // System Apps Shield Card
+            // Installed Apps first (left)
             ShieldCard(
-                title = "System Apps Shield",
-                icon = Icons.Filled.Dns,
-                isEnabled = isSystemShieldEnabled,
-                accentColor = CyberRed,
-                onToggle = onToggleSystemShield,
-                statusText = if (isSystemShieldEnabled) "LOCKDOWN ON" else "ALLOW ALL",
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("system_shield_card")
-            )
-
-            // Installed Apps Shield Card
-            ShieldCard(
-                title = "Installed Apps Shield",
+                title = "Installed Apps",
+                subtitle = "Downloaded apps & games",
+                appCount = installedAppsCount,
                 icon = Icons.Filled.AppSettingsAlt,
                 isEnabled = isInstalledShieldEnabled,
+                isVpnActive = isVpnActive,
                 accentColor = CyberOrange,
                 onToggle = onToggleInstalledShield,
-                statusText = if (isInstalledShieldEnabled) "LOCKDOWN ON" else "ALLOW ALL",
                 modifier = Modifier
                     .weight(1f)
                     .testTag("installed_shield_card")
+            )
+
+            // System Apps second (right)
+            ShieldCard(
+                title = "System Apps",
+                subtitle = "Pre-installed phone apps",
+                appCount = systemAppsCount,
+                icon = Icons.Filled.Dns,
+                isEnabled = isSystemShieldEnabled,
+                isVpnActive = isVpnActive,
+                accentColor = CyberRed,
+                onToggle = onToggleSystemShield,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("system_shield_card")
             )
         }
     }
@@ -698,83 +958,143 @@ fun DualShieldsSection(
 @Composable
 fun ShieldCard(
     title: String,
+    subtitle: String,
+    appCount: Int,
     icon: ImageVector,
     isEnabled: Boolean,
+    isVpnActive: Boolean,
     accentColor: Color,
     onToggle: () -> Unit,
-    statusText: String,
     modifier: Modifier = Modifier
 ) {
+    val borderColor by animateColorAsState(
+        targetValue = if (isEnabled) accentColor.copy(alpha = 0.55f) else ImmersiveBorder,
+        label = "shieldBorder"
+    )
+    val statusLabel = when {
+        isEnabled && isVpnActive -> "Blocking"
+        isEnabled -> "Armed"
+        else -> "Open"
+    }
+
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = CyberCardBg),
         modifier = modifier
-            .border(
-                BorderStroke(
-                    1.dp,
-                    if (isEnabled) CyberCyan.copy(alpha = 0.4f) else ImmersiveBorder
-                ),
-                RoundedCornerShape(16.dp)
-            )
+            .clip(RoundedCornerShape(18.dp))
+            .border(BorderStroke(1.dp, borderColor), RoundedCornerShape(18.dp))
+            .clickable(onClick = onToggle)
     ) {
         Column(
             modifier = Modifier
-                .clickable(onClick = onToggle)
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxWidth()
+                .background(
+                    if (isEnabled) {
+                        Brush.verticalGradient(
+                            listOf(accentColor.copy(alpha = 0.13f), Color.Transparent)
+                        )
+                    } else {
+                        SolidColor(Color.Transparent)
+                    }
+                )
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.Start
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isEnabled) ImmersiveActiveBlue.copy(alpha = 0.3f) else CyberDarkBg),
-                contentAlignment = Alignment.Center
+            // Compact Top Row: Icon left + Switch right
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = if (isEnabled) CyberCyan else CyberTextSecondary,
-                    modifier = Modifier.size(20.dp)
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            if (isEnabled) accentColor.copy(alpha = 0.18f) else ObsidianSurfaceElevated
+                        )
+                        .border(
+                            1.dp,
+                            if (isEnabled) accentColor.copy(alpha = 0.4f) else ImmersiveBorder,
+                            RoundedCornerShape(11.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = if (isEnabled) accentColor else CyberTextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                Switch(
+                    checked = isEnabled,
+                    onCheckedChange = { onToggle() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ObsidianBg,
+                        checkedTrackColor = accentColor,
+                        checkedBorderColor = accentColor,
+                        uncheckedThumbColor = CyberTextSecondary,
+                        uncheckedTrackColor = ObsidianBg,
+                        uncheckedBorderColor = ImmersiveBorder
+                    ),
+                    modifier = Modifier.scale(0.88f)
                 )
             }
-            
-            Spacer(modifier = Modifier.height(8.dp))
-            
+
+            Spacer(modifier = Modifier.height(10.dp))
+
             Text(
                 text = title,
-                fontSize = 11.sp,
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
-                textAlign = TextAlign.Center,
+                fontFamily = DisplayFontFamily,
+                color = SlateTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            
+
             Spacer(modifier = Modifier.height(2.dp))
-            
+
             Text(
-                text = statusText,
-                fontSize = 10.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                color = if (isEnabled) accentColor else CyberTextSecondary,
-                textAlign = TextAlign.Center
+                text = subtitle,
+                fontSize = 11.sp,
+                fontFamily = BodyFontFamily,
+                color = CyberTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Switch representation
-            Switch(
-                checked = isEnabled,
-                onCheckedChange = { onToggle() },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = accentColor,
-                    checkedTrackColor = accentColor.copy(alpha = 0.3f),
-                    uncheckedThumbColor = CyberTextSecondary,
-                    uncheckedTrackColor = Color.White.copy(alpha = 0.05f)
-                ),
-                modifier = Modifier.scale(0.85f)
-            )
+            // Compact Live Count + Status Pill
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (isEnabled) accentColor.copy(alpha = 0.14f) else ObsidianSurfaceElevated
+                    )
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (isEnabled) accentColor else CyberTextSecondary)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = "$appCount apps • $statusLabel",
+                    fontSize = 10.sp,
+                    fontFamily = MonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isEnabled) accentColor else CyberTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -797,75 +1117,103 @@ fun Modifier.scale(scale: Float): Modifier = this.then(
 
 @Composable
 fun AppWhitelistCounterCard(exemptCount: Int, onClick: () -> Unit) {
+    val isFull = exemptCount >= SettingsManager.MAX_EXEMPT_APPS
+    val quotaProgress = (exemptCount.toFloat() / SettingsManager.MAX_EXEMPT_APPS).coerceIn(0f, 1f)
+
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = CyberCardBg),
         modifier = Modifier
             .fillMaxWidth()
-            .border(BorderStroke(1.dp, ImmersiveBorder), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
+            .border(BorderStroke(1.dp, ImmersiveBorder), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
+            .testTag("exemption_roster_card")
     ) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SapphireContainer)
+                        .border(1.dp, CyberCyan.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VerifiedUser,
+                        contentDescription = "Data Allowed Apps",
+                        tint = CyberCyan,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Data Allowed Apps",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = DisplayFontFamily,
+                        color = SlateTextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Always keep internet ON for these apps",
+                        fontSize = 12.sp,
+                        fontFamily = BodyFontFamily,
+                        color = CyberTextSecondary,
+                        lineHeight = 16.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ObsidianSurfaceElevated)
+                        .border(1.dp, ImmersiveBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "$exemptCount/${SettingsManager.MAX_EXEMPT_APPS}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = MonoFontFamily,
+                        color = if (isFull) CyberRed else CyberCyan
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = "Manage Data Allowed Apps",
+                        tint = CyberTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Subtle quota bar
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(ImmersiveActiveBlue.copy(alpha = 0.3f)),
-                contentAlignment = Alignment.Center
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(ObsidianSurfaceElevated)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.VerifiedUser,
-                    contentDescription = "Shield Verified",
-                    tint = CyberCyan,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            
-            Spacer(modifier = Modifier.width(12.dp))
-            
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "EXEMPTION ROSTER",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = CyberCyan,
-                    letterSpacing = 1.sp,
-                    fontFamily = FontFamily.SansSerif
-                )
-                Text(
-                    text = "Whitelisted apps bypass the active firewall blocks.",
-                    fontSize = 10.sp,
-                    color = CyberTextSecondary,
-                    lineHeight = 13.sp
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF333538))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = "$exemptCount/11",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (exemptCount >= 11) CyberRed else CyberCyan,
-                    fontFamily = FontFamily.SansSerif
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.Filled.ChevronRight,
-                    contentDescription = "Edit Roster",
-                    tint = CyberCyan,
-                    modifier = Modifier.size(14.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(quotaProgress)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(if (isFull) CyberRed else CyberCyan)
                 )
             }
         }
@@ -880,8 +1228,22 @@ fun SearchBarField(
     OutlinedTextField(
         value = query,
         onValueChange = onQueryChange,
-        placeholder = { Text("Search by name or package...", color = CyberTextSecondary, fontSize = 13.sp) },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search", tint = CyberCyan) },
+        placeholder = {
+            Text(
+                "Search apps by name or package...",
+                color = CyberTextSecondary,
+                fontSize = 13.sp,
+                fontFamily = BodyFontFamily
+            )
+        },
+        leadingIcon = {
+            Icon(
+                Icons.Filled.Search,
+                contentDescription = "Search",
+                tint = CyberCyan,
+                modifier = Modifier.size(20.dp)
+            )
+        },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
@@ -890,12 +1252,17 @@ fun SearchBarField(
             }
         },
         singleLine = true,
+        textStyle = androidx.compose.ui.text.TextStyle(
+            fontFamily = BodyFontFamily,
+            fontSize = 14.sp,
+            color = SlateTextPrimary
+        ),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Color.White,
-            unfocusedTextColor = Color.White,
+            focusedTextColor = SlateTextPrimary,
+            unfocusedTextColor = SlateTextPrimary,
             focusedContainerColor = CyberCardBg,
             unfocusedContainerColor = CyberCardBg,
-            focusedBorderColor = CyberCyan.copy(alpha = 0.8f),
+            focusedBorderColor = CyberCyan.copy(alpha = 0.7f),
             unfocusedBorderColor = ImmersiveBorder
         ),
         shape = RoundedCornerShape(16.dp),
@@ -912,64 +1279,88 @@ fun AppTypeTabs(
     userAppsCount: Int,
     systemAppsCount: Int
 ) {
-    TabRow(
-        selectedTabIndex = selectedTab,
-        containerColor = Color.Transparent,
-        contentColor = CyberCyan,
-        indicator = { tabPositions ->
-            TabRowDefaults.SecondaryIndicator(
-                Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                color = CyberCyan
-            )
-        },
-        divider = {
-            HorizontalDivider(color = ImmersiveBorder)
-        }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = CyberCardBg,
+        border = BorderStroke(1.dp, ImmersiveBorder),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Tab(
-            selected = selectedTab == 0,
-            onClick = { onTabSelected(0) },
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "INSTALLED APPS",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.SansSerif
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Badge(
-                        containerColor = if (selectedTab == 0) ImmersiveActiveBlue else Color(0xFF333538),
-                        contentColor = if (selectedTab == 0) CyberCyan else Color.White
-                    ) {
-                        Text(text = userAppsCount.toString(), fontSize = 9.sp)
-                    }
-                }
-            },
-            modifier = Modifier.testTag("tab_installed_apps")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SegmentedTabPill(
+                label = "Installed",
+                count = userAppsCount,
+                selected = selectedTab == 0,
+                onClick = { onTabSelected(0) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tab_installed_apps")
+            )
+            SegmentedTabPill(
+                label = "System",
+                count = systemAppsCount,
+                selected = selectedTab == 1,
+                onClick = { onTabSelected(1) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tab_system_apps")
+            )
+        }
+    }
+}
+
+@Composable
+private fun SegmentedTabPill(
+    label: String,
+    count: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) SapphireContainer else Color.Transparent,
+        label = "tabBg"
+    )
+    Row(
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(bgColor)
+            .then(
+                if (selected) Modifier.border(1.dp, CyberCyan.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                else Modifier
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            fontFamily = DisplayFontFamily,
+            color = if (selected) ElectricCyanSoft else CyberTextSecondary
         )
-        Tab(
-            selected = selectedTab == 1,
-            onClick = { onTabSelected(1) },
-            text = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "SYSTEM APPS",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.SansSerif
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Badge(
-                        containerColor = if (selectedTab == 1) ImmersiveActiveBlue else Color(0xFF333538),
-                        contentColor = if (selectedTab == 1) CyberCyan else Color.White
-                    ) {
-                        Text(text = systemAppsCount.toString(), fontSize = 9.sp)
-                    }
-                }
-            },
-            modifier = Modifier.testTag("tab_system_apps")
-        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(if (selected) CyberCyan.copy(alpha = 0.22f) else ObsidianSurfaceElevated)
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = count.toString(),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = MonoFontFamily,
+                color = if (selected) CyberCyan else CyberTextSecondary
+            )
+        }
     }
 }
 
@@ -979,7 +1370,7 @@ fun AppListItemRow(
     exemptCount: Int,
     onExemptToggled: () -> Unit
 ) {
-    val isLimitReached = exemptCount >= 11
+    val isLimitReached = exemptCount >= SettingsManager.MAX_EXEMPT_APPS
     val isOptionDisabled = isLimitReached && !appInfo.isExempted
 
     Card(
@@ -987,37 +1378,41 @@ fun AppListItemRow(
         colors = CardDefaults.cardColors(containerColor = CyberCardBg),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
             .border(
                 BorderStroke(
                     1.dp,
-                    if (appInfo.isExempted) CyberCyan.copy(alpha = 0.4f)
-                    else if (appInfo.isBlocked) CyberRed.copy(alpha = 0.3f)
-                    else ImmersiveBorder
+                    when {
+                        appInfo.isExempted -> CyberGreen.copy(alpha = 0.38f)
+                        appInfo.isBlocked -> CyberRed.copy(alpha = 0.32f)
+                        else -> ImmersiveBorder
+                    }
                 ),
                 RoundedCornerShape(16.dp)
             )
-            .shadow(if (appInfo.isExempted) 4.shadowDp else 0.shadowDp, RoundedCornerShape(16.dp))
     ) {
         Row(
             modifier = Modifier
+                .fillMaxWidth()
                 .clickable(enabled = !isOptionDisabled, onClick = onExemptToggled)
-                .padding(12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // App icon or safe fallback
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.05f)),
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(ObsidianSurfaceElevated)
+                    .border(0.75.dp, ImmersiveBorder, RoundedCornerShape(11.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (appInfo.icon != null) {
-                    // Load the actual app icon
                     DrawableImage(
                         drawable = appInfo.icon,
                         contentDescription = appInfo.appName,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(7.dp))
                     )
                 } else {
                     Icon(
@@ -1031,53 +1426,49 @@ fun AppListItemRow(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            // App name and package name details
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = appInfo.appName,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isOptionDisabled) CyberTextDisabled else Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = DisplayFontFamily,
+                    color = if (isOptionDisabled) CyberTextDisabled else SlateTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                
+
                 Text(
                     text = appInfo.packageName,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontFamily = MonoFontFamily,
                     color = if (isOptionDisabled) CyberTextDisabled else CyberTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(2.dp))
+                Spacer(modifier = Modifier.height(5.dp))
 
-                // Block/Whitelisted badges
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (appInfo.isExempted) {
-                        StatusTag(label = "EXEMPTED", color = CyberGreen)
-                    } else if (appInfo.isBlocked) {
-                        StatusTag(label = "BLOCKED", color = CyberRed)
-                    } else {
-                        StatusTag(label = "ACTIVE", color = CyberCyan.copy(alpha = 0.6f))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    when {
+                        appInfo.isExempted -> StatusTag(label = "EXEMPTED", color = CyberGreen)
+                        appInfo.isBlocked -> StatusTag(label = "BLOCKED", color = CyberRed)
+                        else -> StatusTag(label = "ALLOWED", color = CyberCyan)
                     }
                 }
             }
 
             Spacer(modifier = Modifier.width(8.dp))
 
-            // Checkbox for Exemption Whitelisting
             Checkbox(
                 checked = appInfo.isExempted,
                 onCheckedChange = { onExemptToggled() },
                 enabled = !isOptionDisabled,
                 colors = CheckboxDefaults.colors(
                     checkedColor = CyberGreen,
-                    uncheckedColor = if (isOptionDisabled) CyberTextDisabled else Color.White.copy(alpha = 0.2f),
-                    checkmarkColor = Color.Black,
+                    uncheckedColor = if (isOptionDisabled) CyberTextDisabled else CyberTextSecondary.copy(alpha = 0.5f),
+                    checkmarkColor = ObsidianBg,
                     disabledCheckedColor = CyberGreen.copy(alpha = 0.3f),
-                    disabledUncheckedColor = CyberTextDisabled.copy(alpha = 0.1f)
+                    disabledUncheckedColor = CyberTextDisabled.copy(alpha = 0.2f)
                 ),
                 modifier = Modifier.testTag("app_exempt_checkbox_${appInfo.packageName}")
             )
@@ -1087,18 +1478,27 @@ fun AppListItemRow(
 
 @Composable
 fun StatusTag(label: String, color: Color) {
-    Box(
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(color.copy(alpha = 0.1f))
-            .border(BorderStroke(0.5.dp, color.copy(alpha = 0.4f)), RoundedCornerShape(4.dp))
-            .padding(horizontal = 4.dp, vertical = 1.dp)
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.12f))
+            .border(BorderStroke(0.6.dp, color.copy(alpha = 0.35f)), CircleShape)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .size(5.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = label,
-            fontSize = 8.sp,
+            fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
-            fontFamily = FontFamily.Monospace,
+            fontFamily = MonoFontFamily,
+            letterSpacing = 0.5.sp,
             color = color
         )
     }
@@ -1115,23 +1515,30 @@ fun DrawableImage(
     modifier: Modifier = Modifier
 ) {
     val androidImageBitmap = remember(drawable) {
-        val width = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth else 72
-        val height = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight else 72
-        val bitmap = android.graphics.Bitmap.createBitmap(
-            width,
-            height,
-            android.graphics.Bitmap.Config.ARGB_8888
-        )
-        val canvas = android.graphics.Canvas(bitmap)
-        drawable.setBounds(0, 0, canvas.width, canvas.height)
-        drawable.draw(canvas)
-        bitmap.asImageBitmap()
+        runCatching {
+            val width = if (drawable.intrinsicWidth > 0) drawable.intrinsicWidth.coerceAtMost(96) else 72
+            val height = if (drawable.intrinsicHeight > 0) drawable.intrinsicHeight.coerceAtMost(96) else 72
+            val bitmap = createBitmap(width, height)
+            val canvas = android.graphics.Canvas(bitmap)
+            drawable.setBounds(0, 0, canvas.width, canvas.height)
+            drawable.draw(canvas)
+            bitmap.asImageBitmap()
+        }.getOrNull()
     }
-    androidx.compose.foundation.Image(
-        bitmap = androidImageBitmap,
-        contentDescription = contentDescription,
-        modifier = modifier
-    )
+    if (androidImageBitmap != null) {
+        androidx.compose.foundation.Image(
+            bitmap = androidImageBitmap,
+            contentDescription = contentDescription,
+            modifier = modifier
+        )
+    } else {
+        Icon(
+            imageVector = Icons.Filled.Android,
+            contentDescription = contentDescription,
+            tint = CyberTextSecondary,
+            modifier = modifier
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1188,31 +1595,33 @@ fun ExemptionRosterDialog(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = Icons.Filled.Security,
-                            contentDescription = "Shield Roster",
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = "Data Allowed Apps",
                             tint = CyberCyan,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "EXEMPTION ROSTER",
-                            fontSize = 16.sp,
+                            text = "Data Allowed Apps",
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            fontFamily = DisplayFontFamily,
+                            color = SlateTextPrimary
                         )
                     }
                     Text(
-                        text = "${exemptPackages.size}/11",
+                        text = "${exemptPackages.size}/${SettingsManager.MAX_EXEMPT_APPS}",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (exemptPackages.size >= 11) CyberRed else CyberGreen,
-                        fontFamily = FontFamily.Monospace
+                        color = if (exemptPackages.size >= SettingsManager.MAX_EXEMPT_APPS) CyberRed else CyberGreen,
+                        fontFamily = MonoFontFamily
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Apps in the roster bypass the firewall block rules completely.",
-                    fontSize = 11.sp,
+                    text = "These apps always keep internet ON, even when blocking is active.",
+                    fontSize = 12.sp,
+                    fontFamily = BodyFontFamily,
                     color = CyberTextSecondary
                 )
             }
@@ -1254,17 +1663,27 @@ fun ExemptionRosterDialog(
                     singleLine = true
                 )
 
-                // Tab Row for "EXEMPTED" and "ADD MORE"
-                val exemptedApps = appsList.filter { it.packageName in exemptPackages }
-                val availableApps = appsList.filter { it.packageName !in exemptPackages }
-
-                val filteredExempted = exemptedApps.filter {
-                    it.appName.contains(searchQuery, ignoreCase = true) ||
-                    it.packageName.contains(searchQuery, ignoreCase = true)
+                // Tab Row for "ALLOWED" and "ADD MORE"
+                val exemptedApps = remember(appsList, exemptPackages) {
+                    appsList.filter { it.packageName in exemptPackages }
                 }
-                val filteredAvailable = availableApps.filter {
-                    it.appName.contains(searchQuery, ignoreCase = true) ||
-                    it.packageName.contains(searchQuery, ignoreCase = true)
+                val availableApps = remember(appsList, exemptPackages) {
+                    appsList.filter { it.packageName !in exemptPackages }
+                }
+
+                val filteredExempted = remember(exemptedApps, searchQuery) {
+                    exemptedApps.filter {
+                        searchQuery.isBlank() ||
+                            it.appName.contains(searchQuery, ignoreCase = true) ||
+                            it.packageName.contains(searchQuery, ignoreCase = true)
+                    }
+                }
+                val filteredAvailable = remember(availableApps, searchQuery) {
+                    availableApps.filter {
+                        searchQuery.isBlank() ||
+                            it.appName.contains(searchQuery, ignoreCase = true) ||
+                            it.packageName.contains(searchQuery, ignoreCase = true)
+                    }
                 }
 
                 TabRow(
@@ -1294,7 +1713,7 @@ fun ExemptionRosterDialog(
                             modifier = Modifier.padding(vertical = 12.dp)
                         ) {
                             Text(
-                                text = "EXEMPTED",
+                                text = "ALLOWED",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
                                 color = if (selectedTab == 0) Color.White else CyberTextSecondary
@@ -1348,8 +1767,8 @@ fun ExemptionRosterDialog(
                     ) {
                         Text(
                             text = if (searchQuery.isNotEmpty()) "No matching apps found"
-                                   else if (selectedTab == 0) "No exempted apps yet"
-                                   else "All apps are exempted!",
+                                   else if (selectedTab == 0) "No data allowed apps yet"
+                                   else "All apps are already allowed!",
                             color = CyberTextSecondary,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
@@ -1370,7 +1789,7 @@ fun ExemptionRosterDialog(
                             RosterAppItem(
                                 appInfo = app,
                                 isExempted = app.packageName in exemptPackages,
-                                isLimitReached = exemptPackages.size >= 11,
+                                isLimitReached = exemptPackages.size >= SettingsManager.MAX_EXEMPT_APPS,
                                 onToggle = { onToggleExemption(app.packageName) }
                             )
                         }
@@ -1478,33 +1897,30 @@ fun RosterAppItem(
 @Composable
 fun DeveloperSupportBannerCard(onClick: () -> Unit) {
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = CyberCardBg),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
             .border(
-                BorderStroke(1.dp, CyberCyan.copy(alpha = 0.25f)),
-                RoundedCornerShape(16.dp)
+                BorderStroke(1.dp, ImmersiveBorder),
+                RoundedCornerShape(18.dp)
             )
             .clickable(onClick = onClick)
             .testTag("developer_support_banner_card")
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                Color(0xFF004A77).copy(alpha = 0.6f),
-                                Color(0xFF00796B).copy(alpha = 0.6f)
-                            )
-                        )
-                    ),
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CyberRed.copy(alpha = 0.14f))
+                    .border(1.dp, CyberRed.copy(alpha = 0.3f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1520,35 +1936,36 @@ fun DeveloperSupportBannerCard(onClick: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "DEEPAK KUMAR",
-                        fontSize = 11.sp,
+                        text = "Deepak Kumar",
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = CyberCyan,
-                        letterSpacing = 1.sp,
-                        fontFamily = FontFamily.SansSerif
+                        fontFamily = DisplayFontFamily,
+                        color = SlateTextPrimary
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(7.dp))
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(CyberGreen.copy(alpha = 0.15f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                            .clip(CircleShape)
+                            .background(CyberGreen.copy(alpha = 0.14f))
+                            .border(0.6.dp, CyberGreen.copy(alpha = 0.35f), CircleShape)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(
-                            text = "DEVELOPER",
-                            fontSize = 8.sp,
+                            text = "DEV",
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = MonoFontFamily,
                             color = CyberGreen
                         )
                     }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Independent Developer • Tap for info & UPI support",
-                    fontSize = 10.sp,
+                    text = "Independent developer • Info & UPI support",
+                    fontSize = 12.sp,
+                    fontFamily = BodyFontFamily,
                     color = CyberTextSecondary,
-                    lineHeight = 13.sp
+                    lineHeight = 16.sp
                 )
             }
 
@@ -1556,25 +1973,25 @@ fun DeveloperSupportBannerCard(onClick: () -> Unit) {
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF333538))
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianSurfaceElevated)
+                    .border(1.dp, ImmersiveBorder, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = "SUPPORT",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = CyberCyan,
-                    fontFamily = FontFamily.SansSerif
+                    text = "Support",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = DisplayFontFamily,
+                    color = CyberCyan
                 )
                 Spacer(modifier = Modifier.width(2.dp))
                 Icon(
                     imageVector = Icons.Filled.ChevronRight,
                     contentDescription = "Open Support",
-                    tint = CyberCyan,
-                    modifier = Modifier.size(14.dp)
+                    tint = CyberTextSecondary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -1606,13 +2023,13 @@ fun AboutDeveloperDialog(
     }
 
     fun launchUpiPayment() {
-        val note = "Support AppData Blocker Development"
+        val note = "Support App Data Blocker Development"
         val encodedNote = Uri.encode(note)
         val encodedName = Uri.encode(developerName)
         val amountParam = if (selectedTipAmount != null) "&am=${selectedTipAmount}" else ""
         val upiUriString = "upi://pay?pa=$upiId&pn=$encodedName&cu=INR&tn=$encodedNote$amountParam"
 
-        val upiIntent = Intent(Intent.ACTION_VIEW, Uri.parse(upiUriString))
+        val upiIntent = Intent(Intent.ACTION_VIEW, upiUriString.toUri())
         val chooser = Intent.createChooser(upiIntent, "Support Deepak Kumar via UPI")
         try {
             context.startActivity(chooser)
@@ -1624,8 +2041,8 @@ fun AboutDeveloperDialog(
     fun launchEmail() {
         try {
             val intent = Intent(Intent.ACTION_SENDTO).apply {
-                data = Uri.parse("mailto:$developerEmail")
-                putExtra(Intent.EXTRA_SUBJECT, "[AppData Blocker] Inquiry / Feedback")
+                data = "mailto:$developerEmail".toUri()
+                putExtra(Intent.EXTRA_SUBJECT, "[App Data Blocker] Inquiry / Feedback")
             }
             context.startActivity(Intent.createChooser(intent, "Send Email to Developer"))
         } catch (e: Exception) {
@@ -1635,7 +2052,7 @@ fun AboutDeveloperDialog(
 
     fun launchGitHub() {
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(developerGitHub))
+            val intent = Intent(Intent.ACTION_VIEW, developerGitHub.toUri())
             context.startActivity(intent)
         } catch (e: Exception) {
             copyToClipboard("GitHub URL", developerGitHub, "GitHub URL copied to clipboard!")
@@ -1836,7 +2253,7 @@ fun AboutDeveloperDialog(
                             }
                             IconButton(
                                 onClick = { copyToClipboard("Email", developerEmail, "Email copied!") },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ContentCopy,
@@ -1958,7 +2375,7 @@ fun AboutDeveloperDialog(
                             }
                             IconButton(
                                 onClick = { copyToClipboard("UPI ID", upiId, "UPI ID copied: $upiId") },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.ContentCopy,
@@ -2032,7 +2449,7 @@ fun AboutDeveloperDialog(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(46.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("pay_via_upi_button")
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2084,13 +2501,13 @@ fun AboutDeveloperDialog(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "AppData Blocker v1.0.0",
+                                    text = "App Data Blocker v${BuildConfig.VERSION_NAME}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "100% on-device local VPN • Zero data collection • No trackers",
+                                    text = "100% Ad-Free • On-device local VPN • Zero data collection",
                                     fontSize = 9.sp,
                                     color = CyberTextSecondary
                                 )
@@ -2106,7 +2523,7 @@ fun AboutDeveloperDialog(
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(36.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("dialog_view_privacy_policy_button")
                             ) {
                                 Icon(
@@ -2172,7 +2589,7 @@ fun FirstTimeWelcomeCard(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "WELCOME TO APPDATA BLOCKER",
+                            text = "WELCOME TO APP DATA BLOCKER",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = CyberCyan,
@@ -2189,7 +2606,7 @@ fun FirstTimeWelcomeCard(
 
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
@@ -2203,19 +2620,20 @@ fun FirstTimeWelcomeCard(
             Spacer(modifier = Modifier.height(12.dp))
 
             Text(
-                text = "Take complete control of background network traffic and block unauthorized trackers in 3 simple steps:",
-                fontSize = 11.sp,
-                color = Color.White.copy(alpha = 0.9f),
-                lineHeight = 15.sp
+                text = "Block background app data and stay in control in 3 easy steps:",
+                fontSize = 12.sp,
+                fontFamily = BodyFontFamily,
+                color = SlateTextPrimary.copy(alpha = 0.9f),
+                lineHeight = 17.sp
             )
 
             Spacer(modifier = Modifier.height(10.dp))
 
             // 3 Steps Row
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                WelcomeStepRow(number = "1", title = "Turn ON Firewall switch in the top bar")
-                WelcomeStepRow(number = "2", title = "Enable Dual Shields (Installed / System)")
-                WelcomeStepRow(number = "3", title = "Whitelist essential apps in Exemption Roster")
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                WelcomeStepRow(number = "1", title = "Tap 'Enable App Data Blocking' or use the top-right toggle")
+                WelcomeStepRow(number = "2", title = "Installed Apps turns ON automatically; add System Apps if needed")
+                WelcomeStepRow(number = "3", title = "Keep needed apps online in Data Allowed Apps (up to 25)")
             }
 
             Spacer(modifier = Modifier.height(14.dp))
@@ -2231,7 +2649,7 @@ fun FirstTimeWelcomeCard(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = CyberTextSecondary),
                     modifier = Modifier
                         .weight(1f)
-                        .height(38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("welcome_dismiss_button")
                 ) {
                     Text(
@@ -2251,7 +2669,7 @@ fun FirstTimeWelcomeCard(
                     ),
                     modifier = Modifier
                         .weight(1.4f)
-                        .height(38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("welcome_read_guide_button")
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2307,26 +2725,30 @@ fun WelcomeStepRow(number: String, title: String) {
 @Composable
 fun HowToUseDashboardCard(onClick: () -> Unit) {
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = CyberCardBg),
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
             .border(
                 BorderStroke(1.dp, ImmersiveBorder),
-                RoundedCornerShape(16.dp)
+                RoundedCornerShape(18.dp)
             )
             .clickable(onClick = onClick)
             .testTag("how_to_use_dashboard_card")
     ) {
         Row(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF1E2838)),
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ObsidianSurfaceElevated)
+                    .border(1.dp, CyberCyan.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -2341,19 +2763,19 @@ fun HowToUseDashboardCard(onClick: () -> Unit) {
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "HOW TO USE & USER GUIDE",
-                    fontSize = 11.sp,
+                    text = "How to Use & User Guide",
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = CyberCyan,
-                    letterSpacing = 1.sp,
-                    fontFamily = FontFamily.SansSerif
+                    fontFamily = DisplayFontFamily,
+                    color = SlateTextPrimary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Learn how Dual Shields, Whitelisting & On-Device Security work",
-                    fontSize = 10.sp,
+                    text = "Dual Shields, Data Allowed Apps & Offline Privacy",
+                    fontSize = 12.sp,
+                    fontFamily = BodyFontFamily,
                     color = CyberTextSecondary,
-                    lineHeight = 13.sp
+                    lineHeight = 16.sp
                 )
             }
 
@@ -2361,25 +2783,25 @@ fun HowToUseDashboardCard(onClick: () -> Unit) {
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF333538))
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(ObsidianSurfaceElevated)
+                    .border(1.dp, ImmersiveBorder, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
             ) {
                 Text(
-                    text = "GUIDE",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = CyberCyan,
-                    fontFamily = FontFamily.SansSerif
+                    text = "Guide",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = DisplayFontFamily,
+                    color = CyberCyan
                 )
                 Spacer(modifier = Modifier.width(2.dp))
                 Icon(
                     imageVector = Icons.Filled.ChevronRight,
                     contentDescription = "Open Guide",
-                    tint = CyberCyan,
-                    modifier = Modifier.size(14.dp)
+                    tint = CyberTextSecondary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
@@ -2399,7 +2821,8 @@ fun HowToUseDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight(0.92f)
+            .widthIn(max = 520.dp)
+            .fillMaxHeight(0.9f)
             .padding(16.dp)
             .clip(RoundedCornerShape(24.dp))
             .border(1.dp, ImmersiveBorder, RoundedCornerShape(24.dp)),
@@ -2408,20 +2831,21 @@ fun HowToUseDialog(
             Button(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ImmersiveActiveBlue,
-                    contentColor = CyberCyan
+                    containerColor = CyberCyan,
+                    contentColor = ObsidianBg
                 ),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
                     .testTag("how_to_use_dialog_close_button")
             ) {
                 Text(
-                    text = "GOT IT, CLOSE GUIDE",
+                    text = "Got It",
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    letterSpacing = 1.sp
+                    fontFamily = DisplayFontFamily,
+                    fontSize = 14.sp
                 )
             }
         },
@@ -2431,25 +2855,46 @@ fun HowToUseDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.HelpOutline,
-                        contentDescription = "Guide Icon",
-                        tint = CyberCyan,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "HOW TO USE APPDATA BLOCKER",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SapphireContainer)
+                            .border(1.dp, CyberCyan.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = "User Guide",
+                            tint = CyberCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "How to Use",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = DisplayFontFamily,
+                            color = SlateTextPrimary
+                        )
+                        Text(
+                            text = "Simple User Guide",
+                            fontSize = 11.sp,
+                            fontFamily = BodyFontFamily,
+                            color = CyberTextSecondary
+                        )
+                    }
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(
                         imageVector = Icons.Filled.Close,
-                        contentDescription = "Close",
+                        contentDescription = "Close Guide",
                         tint = CyberTextSecondary
                     )
                 }
@@ -2460,147 +2905,118 @@ fun HowToUseDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Section 1: Quick Start Guide
+                // Section 1: Quick Start
                 GuideSectionCard(
-                    title = "QUICK START (3 SIMPLE STEPS)",
+                    title = "Quick Start (3 Easy Steps)",
                     icon = Icons.Filled.RocketLaunch,
                     accentColor = CyberCyan
                 ) {
                     GuideStepItem(
                         step = "1",
-                        title = "Turn On Protection",
-                        desc = "Toggle the FIREWALL SWITCH in the top bar. When Android displays the connection prompt, tap OK to authorize the local firewall tunnel."
+                        title = "Start Blocking",
+                        desc = "Tap 'Enable App Data Blocking' on the home screen or slide the top-right toggle ON. When Android asks for local VPN permission, tap OK."
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     GuideStepItem(
                         step = "2",
-                        title = "Choose Your Shields",
-                        desc = "Enable Installed Apps Shield to block third-party app data, and System Apps Shield to block non-essential OEM bloatware."
+                        title = "Automatic & Custom Shields",
+                        desc = "Both shields start OFF by default. Enabling App Data Blocking automatically turns ON Installed Apps. You can also turn ON System Apps anytime."
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     GuideStepItem(
                         step = "3",
-                        title = "Whitelist Apps You Need",
-                        desc = "Keep essential apps (WhatsApp, Banking, Browser) connected by checking their box in the list or in the Exemption Roster (up to 11 apps)."
+                        title = "Allow Essential Apps (Up to 25)",
+                        desc = "Keep apps like WhatsApp, UPI, or your browser online by ticking their checkbox in the app list or tapping Data Allowed Apps (up to 25 apps)."
                     )
                 }
 
-                // Section 2: Dual Shields Explained
+                // Section 2: Dual Shields
                 GuideSectionCard(
-                    title = "DUAL-SHIELD FIREWALL SYSTEM",
+                    title = "Dual-Shield Firewall",
                     icon = Icons.Filled.Shield,
-                    accentColor = CyberGreen
+                    accentColor = CyberOrange
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.Top) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .padding(top = 5.dp)
-                                    .clip(CircleShape)
-                                    .background(CyberOrange)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "Installed Apps Shield (Orange)",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CyberOrange
-                                )
-                                Text(
-                                    text = "Restricts internet access for all third-party downloaded apps. Prevents background data usage, stealth telemetry, and background ads.",
-                                    fontSize = 10.sp,
-                                    color = CyberTextSecondary,
-                                    lineHeight = 14.sp
-                                )
-                            }
-                        }
-
-                        Row(verticalAlignment = Alignment.Top) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .padding(top = 5.dp)
-                                    .clip(CircleShape)
-                                    .background(CyberRed)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text(
-                                    text = "System Apps Shield (Red)",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CyberRed
-                                )
-                                Text(
-                                    text = "Blocks non-essential OEM bloatware and vendor trackers. Essential OS services (Android framework, Google Play Services, Settings, NetworkStack) are automatically preserved so phone features never break.",
-                                    fontSize = 10.sp,
-                                    color = CyberTextSecondary,
-                                    lineHeight = 14.sp
-                                )
-                            }
-                        }
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GuideBulletItem(
+                            dotColor = CyberOrange,
+                            title = "Installed Apps (Auto-ON)",
+                            desc = "Blocks internet access for your downloaded apps and games so they cannot use data in the background. Turns ON automatically when you enable blocking."
+                        )
+                        GuideBulletItem(
+                            dotColor = CyberRed,
+                            title = "System Apps (Optional)",
+                            desc = "Blocks internet for non-essential pre-installed apps. Core phone services (Android System, Google Play Services, Settings, and Network) stay allowed automatically so your phone works smoothly."
+                        )
                     }
                 }
 
-                // Section 3: Exemption Roster
+                // Section 3: App Rules & Status Badges
                 GuideSectionCard(
-                    title = "EXEMPTION ROSTER (WHITELISTING)",
-                    icon = Icons.Filled.VerifiedUser,
-                    accentColor = CyberCyan
-                ) {
-                    Text(
-                        text = "• Whitelisted Apps: Any app added to the roster completely bypasses the firewall and retains full, unrestricted internet access.\n" +
-                               "• 11-App Quota: You can whitelist up to 11 critical apps. This keeps on-device memory and battery footprint exceptionally light.\n" +
-                               "• Quick Toggles: Tap any checkbox on the dashboard or use the Exemption Roster dialog to search and manage whitelisted apps.",
-                        fontSize = 10.sp,
-                        color = CyberTextSecondary,
-                        lineHeight = 15.sp
-                    )
-                }
-
-                // Section 4: Status Badges
-                GuideSectionCard(
-                    title = "UNDERSTANDING STATUS BADGES",
+                    title = "App Status Badges",
                     icon = Icons.Filled.CheckCircle,
                     accentColor = CyberGreen
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         BadgeExplanationRow(
                             label = "EXEMPTED",
                             badgeColor = CyberGreen,
-                            desc = "App is whitelisted and has full, unrestricted internet access."
+                            desc = "In Data Allowed Apps: stays online even when blocking is ON."
                         )
                         BadgeExplanationRow(
                             label = "BLOCKED",
                             badgeColor = CyberRed,
-                            desc = "App traffic is blackholed & dropped by the active shield."
+                            desc = "Internet is blocked while its shield is ON."
                         )
                         BadgeExplanationRow(
-                            label = "ACTIVE",
+                            label = "ALLOWED",
                             badgeColor = CyberCyan,
-                            desc = "App has internet because its corresponding shield is OFF."
+                            desc = "Online normally because its shield is OFF."
                         )
                     }
                 }
 
-                // Section 5: Privacy Guarantee
+                // Section 4: Live Traffic & Turning Off
                 GuideSectionCard(
-                    title = "100% ON-DEVICE PRIVACY GUARANTEE",
+                    title = "Live Speed & Turning Off",
+                    icon = Icons.Filled.Speed,
+                    accentColor = CyberCyan
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GuideBulletItem(
+                            dotColor = CyberGreen,
+                            title = "Live Traffic Monitor",
+                            desc = "While blocking is active, view real-time download and upload speeds right on the home screen."
+                        )
+                        GuideBulletItem(
+                            dotColor = CyberCyan,
+                            title = "Stop Anytime",
+                            desc = "Slide the top-right toggle OFF, tap 'Disable App Data Blocking', or tap 'Deactivate Protection' from the notification bar. Both shields turn OFF automatically."
+                        )
+                    }
+                }
+
+                // Section 5: Offline Privacy
+                GuideSectionCard(
+                    title = "100% Offline & Local Privacy",
                     icon = Icons.Filled.Lock,
                     accentColor = CyberGreen
                 ) {
-                    Text(
-                        text = "• No Remote Servers: Unlike commercial VPN services, AppData Blocker processes traffic entirely inside device memory.\n" +
-                               "• Zero Data Collection: No analytics, no accounts, and no browsing logs.\n" +
-                               "• No Root Required: Operates strictly via Android's native VpnService security framework.",
-                        fontSize = 10.sp,
-                        color = CyberTextSecondary,
-                        lineHeight = 15.sp
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "App Data Blocker runs completely offline on your phone using Android's built-in local VPN without root.",
+                            fontSize = 12.sp,
+                            fontFamily = BodyFontFamily,
+                            color = CyberTextSecondary,
+                            lineHeight = 17.sp
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        GuideCheckRow(text = "100% Ad-Free (No ads at all)")
+                        GuideCheckRow(text = "No remote servers")
+                        GuideCheckRow(text = "No traffic monitoring or logs")
+                        GuideCheckRow(text = "No data shared with the developer")
+                    }
                 }
             }
         }
@@ -2615,31 +3031,38 @@ fun GuideSectionCard(
     content: @Composable () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CyberCardBg),
         modifier = Modifier
             .fillMaxWidth()
-            .border(1.dp, ImmersiveBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, ImmersiveBorder, RoundedCornerShape(16.dp))
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = accentColor,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(accentColor.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = title,
-                    fontSize = 11.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = CyberCyan,
-                    fontFamily = FontFamily.Monospace,
-                    letterSpacing = 1.sp
+                    color = SlateTextPrimary,
+                    fontFamily = DisplayFontFamily
                 )
             }
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             content()
         }
     }
@@ -2654,9 +3077,11 @@ fun GuideStepItem(
     Row(verticalAlignment = Alignment.Top) {
         Box(
             modifier = Modifier
-                .size(20.dp)
+                .padding(top = 2.dp)
+                .size(22.dp)
                 .clip(CircleShape)
-                .background(ImmersiveActiveBlue),
+                .background(SapphireContainer)
+                .border(1.dp, CyberCyan.copy(alpha = 0.35f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -2664,25 +3089,82 @@ fun GuideStepItem(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = CyberCyan,
-                fontFamily = FontFamily.Monospace
+                fontFamily = MonoFontFamily
             )
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column {
             Text(
                 text = title,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = DisplayFontFamily,
+                color = SlateTextPrimary
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = desc,
-                fontSize = 10.sp,
+                fontSize = 12.sp,
+                fontFamily = BodyFontFamily,
                 color = CyberTextSecondary,
-                lineHeight = 14.sp
+                lineHeight = 17.sp
             )
         }
+    }
+}
+
+@Composable
+private fun GuideBulletItem(
+    dotColor: Color,
+    title: String,
+    desc: String
+) {
+    Row(verticalAlignment = Alignment.Top) {
+        Box(
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column {
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = DisplayFontFamily,
+                color = SlateTextPrimary
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = desc,
+                fontSize = 12.sp,
+                fontFamily = BodyFontFamily,
+                color = CyberTextSecondary,
+                lineHeight = 17.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuideCheckRow(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            imageVector = Icons.Filled.CheckCircle,
+            contentDescription = null,
+            tint = CyberGreen,
+            modifier = Modifier.size(15.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = text,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            fontFamily = BodyFontFamily,
+            color = SlateTextPrimary
+        )
     }
 }
 
@@ -2697,12 +3179,13 @@ fun BadgeExplanationRow(
         modifier = Modifier.fillMaxWidth()
     ) {
         StatusTag(label = label, color = badgeColor)
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(10.dp))
         Text(
             text = desc,
-            fontSize = 10.sp,
+            fontSize = 12.sp,
+            fontFamily = BodyFontFamily,
             color = CyberTextSecondary,
-            lineHeight = 13.sp,
+            lineHeight = 16.sp,
             modifier = Modifier.weight(1f)
         )
     }
@@ -2720,8 +3203,13 @@ fun PrivacyPolicyDialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier
-            .fillMaxWidth(0.94f)
-            .fillMaxHeight(0.85f),
+            .fillMaxWidth()
+            .widthIn(max = 520.dp)
+            .fillMaxHeight(0.86f)
+            .padding(16.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .border(1.dp, ImmersiveBorder, RoundedCornerShape(24.dp)),
+        containerColor = CyberDarkBg,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2754,7 +3242,7 @@ fun PrivacyPolicyDialog(
                             fontFamily = FontFamily.Monospace
                         )
                         Text(
-                            text = "AppData Blocker • 100% On-Device",
+                            text = "App Data Blocker • 100% On-Device",
                             fontSize = 10.sp,
                             color = CyberGreen
                         )
@@ -2763,7 +3251,7 @@ fun PrivacyPolicyDialog(
 
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier.size(28.dp).testTag("close_privacy_policy_dialog")
+                    modifier = Modifier.size(48.dp).testTag("close_privacy_policy_dialog")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
@@ -2799,7 +3287,7 @@ fun PrivacyPolicyDialog(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "AppData Blocker does not collect, record, store, or transmit any personal data, network activity, or browsing history. Zero external servers. 100% local on-device operation.",
+                            text = "App Data Blocker does not collect, record, store, or transmit any personal data, network activity, or browsing history. Zero external servers. 100% local on-device operation.",
                             fontSize = 11.sp,
                             color = Color.White,
                             lineHeight = 15.sp
@@ -2813,10 +3301,10 @@ fun PrivacyPolicyDialog(
                 PrivacyPolicySection(
                     title = "1. Android VpnService Disclosure",
                     icon = Icons.Filled.VpnKey,
-                    content = "AppData Blocker uses the Android VpnService API solely to create a local on-device loopback network interface (10.1.10.1 and fd00::1). This allows the application to block or permit network connections on a per-app basis without requiring root access.\n\n" +
+                    content = "App Data Blocker uses the Android VpnService API solely to create a local on-device loopback network interface (10.0.0.2 and fd00:1::2). This allows the application to block or permit network connections on a per-app basis without requiring root access.\n\n" +
                             "• Zero Remote Proxies: Your network traffic is NEVER routed to external servers.\n" +
                             "• On-Device Blackhole: Packets from blocked applications are dropped locally before leaving your phone.\n" +
-                            "• No Inspection or Decryption: AppData Blocker never decrypts HTTPS/TLS data, inspects packet contents, or monitors online activity."
+                            "• No Inspection or Decryption: App Data Blocker never decrypts HTTPS/TLS data, inspects packet contents, or monitors online activity."
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -2849,7 +3337,7 @@ fun PrivacyPolicyDialog(
                 PrivacyPolicySection(
                     title = "4. Third-Party Trackers & Ads",
                     icon = Icons.Filled.Block,
-                    content = "AppData Blocker contains NO third-party advertising SDKs, NO tracking cookies, and NO analytics frameworks. Voluntary support payments use the standard Android upi://pay intent, opening your existing banking or UPI app directly without AppData Blocker ever seeing your financial details."
+                    content = "App Data Blocker contains NO third-party advertising SDKs, NO tracking cookies, and NO analytics frameworks. Voluntary support payments use the standard Android upi://pay intent, opening your existing banking or UPI app directly without App Data Blocker ever seeing your financial details."
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
@@ -2865,6 +3353,34 @@ fun PrivacyPolicyDialog(
                             "Effective Date: November 9, 2026"
                 )
 
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Section 6: Closed Testing Program (Beta Testers)
+                PrivacyPolicySection(
+                    title = "6. Closed Testing Program (Beta Testers)",
+                    icon = Icons.Filled.Science,
+                    content = "Effective Date: November 24, 2026\n" +
+                            "Operator / Business Name: App Beta Testing (Independent Developer)\n" +
+                            "Contact Email: deepakkumar1115@gmail.com\n\n" +
+                            "1. Purpose of This Policy\n" +
+                            "This Privacy Policy explains how information submitted through our closed beta testing registration form and related testing communications for App Data Blocker is collected, used, and protected.\n\n" +
+                            "2. Information We Collect\n" +
+                            "When you register for closed testing of App Data Blocker via our lead form or linked registration form, we may collect:\n" +
+                            "• Contact & Account Details: Your name, email address (such as the Google Play Store email address needed to grant closed-test access), and optional phone number if provided.\n" +
+                            "• Testing Feedback & Device Context: Optional feedback, bug reports, Android OS/device details, or testing notes you voluntarily share during the closed testing period.\n\n" +
+                            "3. How We Use Your Information\n" +
+                            "We use the information you provide solely to:\n" +
+                            "• Add your eligible Google Play account to the App Data Blocker closed testing track and send testing instructions or updates.\n" +
+                            "• Coordinate closed beta testing, review reported issues or feedback, and improve app stability and features prior to release.\n" +
+                            "• Respond to support or testing-related inquiries you send us.\n\n" +
+                            "4. Data Sharing and Retention\n" +
+                            "• We do not sell your personal information to third parties.\n" +
+                            "• Information is shared only where strictly necessary to administer closed testing (for example, with Google Play testing distribution tools) or as required by applicable law.\n" +
+                            "• We retain tester registration details only for as long as needed to manage the closed testing program and related support, after which they are deleted or removed from active testing lists.\n\n" +
+                            "5. Your Choices and Contact\n" +
+                            "You may request to update your testing details, opt out of closed testing communications, or ask for your registration information to be removed by contacting us at deepakkumar1115@gmail.com."
+                )
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
@@ -2876,7 +3392,7 @@ fun PrivacyPolicyDialog(
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("dismiss_privacy_policy_button")
                 ) {
                     Text(
